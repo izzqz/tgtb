@@ -1,6 +1,14 @@
 # tgtb
 
-Typed Telegram Bot API client with polling and data validation. Unlike grammY, tgtb has no middleware, context objects, or router; update dispatch and application structure are yours.
+A typed Telegram Bot API client with polling and data validation. Unlike grammY, tgtb has no middleware, context objects, or router. You decide how to handle updates and structure your app.
+
+## Runtimes
+
+The core client uses Web APIs, not Node-specific APIs: `fetch`, Web Crypto, `Blob`, and `FormData`. It is designed to work on [Cloudflare Workers](https://developers.cloudflare.com/workers/runtime-apis/), [AWS Lambda](https://docs.aws.amazon.com/lambda/latest/dg/lambda-nodejs.html) or any js runtime. Check that your runtime supports the required Web Crypto algorithms, especially Ed25519.
+
+For runtimes that handle individual requests, use webhooks instead of a long-running polling loop. Store the bot token as a server-side secret. If your runtime requires it, create the client inside the request handler.
+
+Coding agents can use tgtb without learning framework-specific patterns. Typed methods use Telegram’s names and parameters and return Telegram’s response unchanged.
 
 ```sh
 npm install @izzqz/tgtb
@@ -26,7 +34,7 @@ await bot.api.sendPhoto({ chat_id: 123, photo: new Blob([imageBytes]) });
 const url = bot.api.getMe.url;
 ```
 
-Methods return Telegram’s response envelope; network and malformed-response errors can throw. File-free requests use JSON. Types come from `@grammyjs/types` and are also exported by `@izzqz/tgtb/types`.
+Methods return Telegram’s response, including `ok` and `result` or an error. Network errors and invalid responses can throw. Requests without files use JSON. Types come from `@grammyjs/types` and are also available from `@izzqz/tgtb/types`.
 
 ## Polling
 
@@ -46,11 +54,11 @@ for await (const update of bot.polling.updates({
 bot.polling.stop();
 ```
 
-Polling deletes the webhook by default. An update is acknowledged when the next iteration is requested; `break` or a thrown handler error leaves the current update for redelivery. Network errors, 5xx, 409, and 429 are retried with backoff; other 4xx errors throw. Starting another loop stops the previous one.
+Polling deletes the webhook by default. An update is confirmed when the loop requests the next one. If the handler throws or you use `break`, Telegram can deliver the current update again. Polling retries network errors, 5xx, 409, and 429 with increasing delays. Other 4xx errors throw. Starting another loop stops the previous one.
 
 ## Webhooks
 
-Use your HTTP server to receive updates. This example uses the standard `Request` and `Response` interfaces; connect `webhook` to your server’s POST route.
+Use your HTTP server to receive updates. This example uses standard `Request` and `Response` objects. Connect `webhook` to a POST route on your server.
 
 ```ts
 import type { Update } from "@izzqz/tgtb/types";
@@ -108,7 +116,7 @@ const verifier = tgtb("123456", {
 await verifier.init_data.validate(initData);
 ```
 
-With the default `auto` mode, a present hash is checked against the bot token; a present signature is checked when a public key is configured. Signature-only mode requires a signature and ignores the hash.
+In the default `auto` mode, tgtb checks the hash against the bot token if a hash is present. It also checks the signature if a signature is present and a public key is configured. Signature-only mode requires a signature and ignores the hash.
 
 ## Retries and rate limits
 
@@ -118,11 +126,11 @@ const bot = tgtb(process.env.BOT_TOKEN!, {
 });
 ```
 
-- **429:** all methods retry using `retry_after`, up to `max_retries`; waits over 60 seconds return the response instead
-- **Network errors, malformed responses, and 5xx:** only `get*` methods retry, with exponential backoff; retrying writes could duplicate an operation
-- **Other API errors:** returned to the caller without retrying
+- **429:** all methods retry up to `max_retries`, using the `retry_after` delay. If the delay is over 60 seconds, tgtb returns the response instead
+- **Network errors, invalid responses, and 5xx:** only `get*` methods retry, with increasing delays. Retrying a write could send it twice
+- **Other API errors:** tgtb returns the response without retrying
 
-Retries are reactive, not a proactive rate limiter. Polling has its own backoff after request-level retries are exhausted.
+Retries happen after an error; tgtb does not limit request rates in advance. Polling has its own retry delays after API request retries are exhausted.
 
 ## Testing
 
@@ -146,7 +154,7 @@ await bot.init_data.validate(initData);
 await bot.oauth.validate(loginUser);
 ```
 
-`@izzqz/tgtb/utils` also exports random bot and signed-data generators, Ed25519 key generation, and crypto helpers. Random generators require the optional `@faker-js/faker` dependency. Inject `fetch_fn` to test API calls without the network.
+`@izzqz/tgtb/utils` also provides random bot data, signed test data, Ed25519 keys, and crypto helpers. Random data functions require the optional `@faker-js/faker` package. Pass a custom `fetch_fn` to test API calls without a network.
 
 ## Configuration
 
@@ -162,5 +170,5 @@ const bot = tgtb(process.env.BOT_TOKEN!, {
 });
 ```
 
-Requires runtime `fetch`, Web Crypto, `Blob`, and `FormData`. Requests use a proxy, serialization, `fetch`, and response parsing—no framework pipeline, but not zero runtime cost.
+The runtime must provide `fetch`, Web Crypto, `Blob`, and `FormData`. Requests use a proxy, data encoding, `fetch`, and response parsing. There is no framework pipeline, but these operations still have a runtime cost.
 

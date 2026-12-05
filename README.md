@@ -1,14 +1,12 @@
 # tgtb
 
-A typed Telegram Bot API client with polling and data validation. Unlike grammY, tgtb has no middleware, context objects, or router. You decide how to handle updates and structure your app.
+A typed Telegram Bot API client with polling and data validation. Unlike grammY, tgtb has no middleware, context objects, or router.
 
 ## Runtimes
 
-The core client uses Web APIs, not Node-specific APIs: `fetch`, Web Crypto, `Blob`, and `FormData`. It is designed to work on [Cloudflare Workers](https://developers.cloudflare.com/workers/runtime-apis/), [AWS Lambda](https://docs.aws.amazon.com/lambda/latest/dg/lambda-nodejs.html) or any js runtime. Check that your runtime supports the required Web Crypto algorithms, especially Ed25519.
+The core client uses Web APIs: `fetch`, Web Crypto, `Blob`, and `FormData`. It targets [Cloudflare Workers](https://developers.cloudflare.com/workers/runtime-apis/), [AWS Lambda](https://docs.aws.amazon.com/lambda/latest/dg/lambda-nodejs.html), and other runtimes, including Node.js, Deno, and Bun.
 
-For runtimes that handle individual requests, use webhooks instead of a long-running polling loop. Store the bot token as a server-side secret. If your runtime requires it, create the client inside the request handler.
-
-Coding agents can use tgtb without learning framework-specific patterns. Typed methods use Telegram’s names and parameters and return Telegram’s response unchanged.
+Typed methods use Telegram’s names and parameters and return Telegram’s response unchanged.
 
 ```sh
 npm install @izzqz/tgtb
@@ -17,6 +15,7 @@ npm install @izzqz/tgtb
 ## API
 
 ```ts
+import { readFile } from "node:fs/promises";
 import tgtb from "@izzqz/tgtb";
 
 const bot = tgtb(process.env.BOT_TOKEN!);
@@ -28,9 +27,10 @@ else console.error(me.error_code, me.description);
 await bot.api.sendMessage({ chat_id: 123, text: "hello" });
 
 // blob and file values use multipart, including inside media arrays
+const imageBytes = await readFile("photo.jpg");
 await bot.api.sendPhoto({ chat_id: 123, photo: new Blob([imageBytes]) });
 
-// method urls contain the bot token; keep them private
+// method URLs contain the bot token
 const url = bot.api.getMe.url;
 ```
 
@@ -49,60 +49,85 @@ for await (const update of bot.polling.updates({
 })) {
   if (update.message?.text) console.log(update.message.text);
 }
-
-// stops the loop without aborting an in-flight request
-bot.polling.stop();
 ```
 
-Polling deletes the webhook by default. An update is confirmed when the loop requests the next one. If the handler throws or you use `break`, Telegram can deliver the current update again. Polling retries network errors, 5xx, 409, and 429 with increasing delays. Other 4xx errors throw. Starting another loop stops the previous one.
+Polling deletes the webhook by default; if deletion fails, startup throws. During polling, network errors, invalid responses, 5xx, 409, and 429 are retried with increasing delays; other 4xx errors throw. Starting another loop stops the previous one.
 
 ## Webhooks
 
-Use your HTTP server to receive updates. This example uses standard `Request` and `Response` objects. Connect `webhook` to a POST route on your server.
+Webhook registration uses the same typed API as other Telegram methods:
 
 ```ts
-import type { Update } from "@izzqz/tgtb/types";
+import tgtb from "@izzqz/tgtb";
 
-const secret = process.env.WEBHOOK_SECRET;
-if (!secret) throw new Error("WEBHOOK_SECRET is required");
-
+const bot = tgtb(process.env.BOT_TOKEN!);
+// webhook registration
 const registration = await bot.api.setWebhook({
   url: "https://example.com/telegram",
-  secret_token: secret,
+  secret_token: process.env.WEBHOOK_SECRET!,
 });
 if (!registration.ok) throw new Error(registration.description);
-
-async function webhook(request: Request): Promise<Response> {
-  if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== secret) {
-    return new Response("Unauthorized", { status: 401 });
-  }
-
-  try {
-    const update = await request.json() as Update;
-    console.log(update.update_id); // replace with your handler
-    return new Response(null, { status: 200 });
-  } catch {
-    return new Response(null, { status: 500 });
-  }
-}
 ```
+
+The corresponding Cloudflare Worker receives updates and calls the API:
+
+```ts
+import tgtb from "@izzqz/tgtb";
+import type { Update } from "@izzqz/tgtb/types";
+
+export default {
+  async fetch(request: Request, env: { BOT_TOKEN: string; WEBHOOK_SECRET: string }): Promise<Response> {
+    if (request.method !== "POST" || new URL(request.url).pathname !== "/telegram") {
+      return new Response(null, { status: 404 });
+    }
+    const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
+    if (!secret || secret !== env.WEBHOOK_SECRET) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+
+    try {
+      const update = await request.json() as Update;
+      if (update.message?.text) {
+        const response = await tgtb(env.BOT_TOKEN).api.sendMessage({
+          chat_id: update.message.chat.id,
+          text: update.message.text,
+        });
+        if (!response.ok) return new Response(null, { status: 500 });
+      }
+      return new Response(null, { status: 200 });
+    } catch {
+      return new Response(null, { status: 500 });
+    }
+  },
+};
+```
+
+The type assertion does not validate the request body at runtime. Telegram retries unsuccessful webhook deliveries, which can result in duplicate updates and side effects.
 
 ## Validation
 
 ```ts
+import tgtb from "@izzqz/tgtb";
+import type { TelegramOAuthUser } from "@izzqz/tgtb/types";
+
 const bot = tgtb(process.env.BOT_TOKEN!, {
   hash_expiration: 3600, // seconds; disabled by default
 });
 
-// validate raw mini app initData and login widget data on the server
-await bot.init_data.validate(initData);
-await bot.oauth.validate(loginUser);
+// validate data received from a mini app
+async function validateMiniApp(initData: string) {
+  await bot.init_data.validate(initData);
+}
 
-// isValid returns false instead of throwing
-const valid = await bot.init_data.isValid(initData);
+// validate data received from the login widget
+async function validateLogin(loginUser: TelegramOAuthUser) {
+  await bot.oauth.validate(loginUser);
+}
 ```
 
-For third-party Mini App validation, use the bot ID and Telegram’s Ed25519 public key instead of the bot token:
+Both validators also provide an async `isValid` method, which returns a boolean instead of throwing. The optional `hash_expiration` limits the age of accepted data and rejects timestamps in the future; validation depends on the server clock.
+
+Third-party Mini App validation uses the bot ID and Telegram’s Ed25519 public key:
 
 ```ts
 import { TELEGRAM_ED25519_PUBLIC_KEY } from "@izzqz/tgtb/constants";
@@ -113,7 +138,9 @@ const verifier = tgtb("123456", {
   hash_expiration: 3600,
 });
 
-await verifier.init_data.validate(initData);
+async function validateSignature(initData: string) {
+  await verifier.init_data.validate(initData);
+}
 ```
 
 In the default `auto` mode, tgtb checks the hash against the bot token if a hash is present. It also checks the signature if a signature is present and a public key is configured. Signature-only mode requires a signature and ignores the hash.
@@ -122,11 +149,11 @@ In the default `auto` mode, tgtb checks the hash against the bot token if a hash
 
 ```ts
 const bot = tgtb(process.env.BOT_TOKEN!, {
-  max_retries: 3, // default; use 0 to disable
+  max_retries: 3, // default; 0 disables retries
 });
 ```
 
-- **429:** all methods retry up to `max_retries`, using the `retry_after` delay. If the delay is over 60 seconds, tgtb returns the response instead
+- **429:** all methods retry up to `max_retries`, using the `retry_after` delay or backoff if no delay is provided. If the delay is over 60 seconds, tgtb returns the response instead
 - **Network errors, invalid responses, and 5xx:** only `get*` methods retry, with increasing delays. Retrying a write could send it twice
 - **Other API errors:** tgtb returns the response without retrying
 
@@ -154,7 +181,7 @@ await bot.init_data.validate(initData);
 await bot.oauth.validate(loginUser);
 ```
 
-`@izzqz/tgtb/utils` also provides random bot data, signed test data, Ed25519 keys, and crypto helpers. Random data functions require the optional `@faker-js/faker` package. Pass a custom `fetch_fn` to test API calls without a network.
+`@izzqz/tgtb/utils` also provides random bot data, signed test data, Ed25519 keys, and crypto helpers. Random data functions require the optional `@faker-js/faker` package. A custom `fetch_fn` allows API tests without a network.
 
 ## Configuration
 
@@ -170,5 +197,10 @@ const bot = tgtb(process.env.BOT_TOKEN!, {
 });
 ```
 
-The runtime must provide `fetch`, Web Crypto, `Blob`, and `FormData`. Requests use a proxy, data encoding, `fetch`, and response parsing. There is no framework pipeline, but these operations still have a runtime cost.
+The runtime must provide `fetch`, Web Crypto, `Blob`, and `FormData`; signature validation also requires Web Crypto support for Ed25519.
+
+## Notes
+
+- `bot.polling.stop()` stops waiting for active requests and cancels retry delays. A custom `fetch_fn` that ignores the abort signal may continue its request in the background and conflict with a new polling loop
+- Telegram confirms updates when a later `getUpdates` request carries a higher offset. Stopping or breaking the loop sends no final confirmation request, so already handled updates can be delivered again
 

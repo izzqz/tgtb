@@ -1,0 +1,123 @@
+name: Update types
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+    branches: [main]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+jobs:
+  auto-merge:
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: dependabot/fetch-metadata@d7267f607e9d3fb96fc2fbe83e0af444713e90b7
+        id: metadata
+        with:
+          github-token: ${{ github.token }}
+      - name: Enable auto-merge
+        if: steps.metadata.outputs.dependency-names == '@grammyjs/types' || steps.metadata.outputs.dependency-names == '@faker-js/faker'
+        env:
+          GH_TOKEN: ${{ secrets.AUTOMATION_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/branches/main/protection/required_status_checks" \
+            --jq '[.contexts[]?, .checks[]?.context] | index("qa") != null' | grep -qx true
+          gh pr merge "$PR_URL" --auto --squash
+
+  release:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+    concurrency:
+      group: update-types-release
+      cancel-in-progress: false
+    steps:
+      - name: Identify merged PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" > "$RUNNER_TEMP/pulls.json"
+          if jq -e --arg sha "$SHA" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha and .user.login == "dependabot[bot]")] | length == 1' "$RUNNER_TEMP/pulls.json" >/dev/null; then
+            echo 'dependabot=true' >> "$GITHUB_OUTPUT"
+          elif jq -e --arg sha "$SHA" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha and .head.repo.full_name == env.GITHUB_REPOSITORY and (.head.ref | startswith("automation/release-types-")))] | length == 1' "$RUNNER_TEMP/pulls.json" >/dev/null; then
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v6
+        if: steps.pr.outputs.dependabot == 'true' || steps.pr.outputs.release == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 2
+          token: ${{ secrets.AUTOMATION_TOKEN }}
+      - uses: pnpm/action-setup@v4
+        if: steps.pr.outputs.dependabot == 'true' || steps.pr.outputs.release == 'true'
+      - uses: actions/setup-node@v6
+        if: steps.pr.outputs.dependabot == 'true' || steps.pr.outputs.release == 'true'
+        with:
+          node-version: 'latest'
+          cache: pnpm
+      - uses: extractions/setup-just@v3
+        if: steps.pr.outputs.dependabot == 'true' || steps.pr.outputs.release == 'true'
+      - name: Detect dependency update
+        id: dependency
+        if: steps.pr.outputs.dependabot == 'true'
+        run: |
+          git show HEAD^:package.json > "$RUNNER_TEMP/previous-package.json"
+          node -e "const old = require(process.argv[1]); const current = require('./package.json'); if (old.dependencies['@grammyjs/types'] !== current.dependencies['@grammyjs/types'] || old.peerDependencies['@faker-js/faker'] !== current.peerDependencies['@faker-js/faker'] || old.devDependencies['@faker-js/faker'] !== current.devDependencies['@faker-js/faker']) console.log('changed=true');" "$RUNNER_TEMP/previous-package.json" >> "$GITHUB_OUTPUT"
+      - name: Open release PR
+        if: steps.dependency.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AUTOMATION_TOKEN }}
+        run: |
+          if [ -n "$(gh pr list --base main --state open --json headRefName --jq '.[] | select(.headRefName | startswith("automation/release-types-")) | .headRefName')" ]; then
+            exit 0
+          fi
+          git fetch origin main
+          git switch -c "automation/release-types-$GITHUB_RUN_ID" FETCH_HEAD
+          npm version patch --no-git-tag-version
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add package.json
+          git commit -m 'chore: release dependency update'
+          git push origin HEAD
+          gh pr create --base main --head "automation/release-types-$GITHUB_RUN_ID" \
+            --title 'Release dependency update' \
+            --body 'Bumps the patch version after a dependency update.'
+          gh api "repos/$GITHUB_REPOSITORY/branches/main/protection/required_status_checks" \
+            --jq '[.contexts[]?, .checks[]?.context] | index("qa") != null' | grep -qx true
+          gh pr merge "automation/release-types-$GITHUB_RUN_ID" --auto --squash
+      - name: Check published version
+        id: version
+        if: steps.pr.outputs.release == 'true'
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          npm view @izzqz/tgtb versions --json > "$RUNNER_TEMP/published-versions.json"
+          if node -e "process.exit(JSON.parse(require('fs').readFileSync(process.argv[1])).includes(process.argv[2]) ? 0 : 1)" "$RUNNER_TEMP/published-versions.json" "$version"; then
+            published_sha=$(npm view "@izzqz/tgtb@$version" gitHead)
+            if [ "$published_sha" != "$SHA" ]; then
+              echo "Version $version is already published from another commit" >&2
+              exit 1
+            fi
+            echo 'published=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build and publish
+        if: steps.pr.outputs.release == 'true' && steps.version.outputs.published != 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          just prepare
+          just build
+          pnpm publish --access public --no-git-checks

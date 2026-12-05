@@ -16,8 +16,19 @@ const MAX_RETRY_AFTER_S = 60;
  * @ignore
  * @internal
  */
-export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+  });
 }
 
 /**
@@ -37,6 +48,7 @@ export function buildCallMethod(
   return async <M extends BotMethodKeys<F>, F = unknown>(
     method: M,
     params?: Opts<F>[M],
+    signal?: AbortSignal,
   ): Promise<ApiResponse<ReturnType<ApiMethods<F>[M]>>> => {
     const url = `${config.base_url}${bot_token}${config.use_test_mode ? "/test/" : "/"}${method}`;
     const entries = Object.entries(params ?? {}).filter(([, value]) => value != null);
@@ -78,11 +90,14 @@ export function buildCallMethod(
     const backoff = () => {
       const wait = delay;
       delay = Math.min(MAX_DELAY_MS, delay * 2);
-      return sleep(wait);
+      return sleep(wait, signal);
     };
 
-    for (let attempt = 0;; attempt++) {
-      const can_retry_unknown = attempt < max_unknown_retries;
+    let attempt = 0;
+    while (true) {
+      signal?.throwIfAborted();
+      const current_attempt = attempt++;
+      const can_retry_unknown = current_attempt < max_unknown_retries;
 
       let response: Response;
       try {
@@ -90,22 +105,27 @@ export function buildCallMethod(
           method: "POST",
           headers,
           body,
+          ...(signal && { signal }),
         });
       } catch (error) {
-        if (!can_retry_unknown) throw error;
+        if (signal?.aborted || !can_retry_unknown) throw error;
         await backoff();
         continue;
       }
 
-      let result: ApiResponse<ReturnType<ApiMethods<F>[M]>> | null;
+      let payload: unknown;
       try {
-        result = await response.json();
-      } catch {
-        result = null; // proxy HTML error page
+        payload = await response.json();
+      } catch (error) {
+        if (signal?.aborted) throw error;
       }
 
-      // non-JSON or non-object JSON from a proxy
-      if (result === null || typeof result !== "object") {
+      if (payload === null || typeof payload !== "object" || Array.isArray(payload) ||
+          !("ok" in payload) ||
+          (payload.ok === true ? !("result" in payload) :
+            payload.ok !== false || !("error_code" in payload) ||
+            typeof payload.error_code !== "number" || !Number.isInteger(payload.error_code) ||
+            !("description" in payload) || typeof payload.description !== "string")) {
         if (!can_retry_unknown) {
           throw new Error(
             `tgtb: malformed response for ${method} (HTTP ${response.status})`,
@@ -115,6 +135,7 @@ export function buildCallMethod(
         continue;
       }
 
+      const result = payload as ApiResponse<ReturnType<ApiMethods<F>[M]>>;
       if (result.ok) return result;
 
       if (result.error_code === 429) {
@@ -122,17 +143,17 @@ export function buildCallMethod(
         const retry_after = result.parameters?.retry_after ??
           Number(/retry after (\d+)/i.exec(result.description)?.[1] ?? 0);
 
-        if (attempt >= max_retries || retry_after > MAX_RETRY_AFTER_S) {
+        if (current_attempt >= max_retries || retry_after > MAX_RETRY_AFTER_S) {
           return result;
         }
 
-        if (retry_after > 0) await sleep(retry_after * 1000);
+        if (retry_after > 0) await sleep(retry_after * 1000, signal);
         else await backoff();
         continue;
       }
 
       // 5xx transient, 4xx terminal
-      if ((result.error_code ?? 0) >= 500 && can_retry_unknown) {
+      if (result.error_code >= 500 && can_retry_unknown) {
         await backoff();
         continue;
       }

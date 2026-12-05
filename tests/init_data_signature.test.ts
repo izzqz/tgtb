@@ -52,6 +52,23 @@ async function signedInitData(signature_key?: CryptoKey): Promise<string> {
 test("init_data signature", async (t) => {
   const { public_key, private_key } = await generateEd25519KeyPair();
 
+  await t.test("require a public key for signature-only validation", () => {
+    assert.throws(
+      () => tgtb(BOT_TOKEN, { init_data_validation: "signature" }),
+      /signature validation requires ed25519_public_key/,
+    );
+  });
+
+  await t.test("reject a hash without a signature in signature-only mode", async () => {
+    const client = tgtb(BOT_TOKEN, {
+      init_data_validation: "signature",
+      ed25519_public_key: public_key,
+    });
+    const initData = await signedInitData();
+    await assert.rejects(client.init_data.validate(initData), /no signature in init_data/);
+    assert.equal(await client.init_data.isValid(initData), false);
+  });
+
   await t.test("validate official Telegram hash vector", async () => {
     const client = tgtb(DOCS_BOT_TOKEN);
 

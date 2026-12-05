@@ -1,5 +1,5 @@
 /**
- * Throw when `hash_expiration` is set and `auth_date` is missing or too old
+ * Throw when `hash_expiration` is set and `auth_date` is missing, future, or too old
  *
  * @ignore
  * @internal
@@ -12,7 +12,9 @@ export function assertFresh(
 
   const date = Number(auth_date);
   if (!date) throw new Error("no auth_date");
-  if (Math.floor(Date.now() / 1000) - date >= hash_expiration) {
+  const age = Math.floor(Date.now() / 1000) - date;
+  if (age < 0) throw new Error("auth_date is in the future");
+  if (age >= hash_expiration) {
     throw new Error("hash expired");
   }
 }

@@ -57,11 +57,9 @@ export interface PollingTools {
   /**
    * Start long polling and yield updates
    *
-   * An update is confirmed only after the consumer requests the next one,
-   * so a thrown handler error redelivers it on restart. When the loop ends
-   * (`stop()`, `break`, or a throw), previously acknowledged updates are
-   * confirmed. The current update is redelivered on `break` or a throw:
-   * async iteration cannot distinguish those cases.
+   * Updates are confirmed by a later getUpdates request with a higher offset.
+   * When the loop ends, no final confirmation request is sent, so handled
+   * updates not yet confirmed by Telegram may be redelivered.
    * Network errors and 5xx/409/429 responses are retried with backoff,
    * other 4xx errors (bad token, bad params) throw.
    * Starting a new `updates()` loop stops the previous one
@@ -79,8 +77,8 @@ export interface PollingTools {
    */
   updates(options?: PollingOptions): AsyncGenerator<Update, void, unknown>;
   /**
-   * Stop polling: no more updates are yielded, the in-flight getUpdates
-   * request is not aborted
+   * Stop polling and abort an in-flight request or retry delay
+   * A custom fetch function that ignores abort may continue in the background
    */
   stop(): void;
 }
@@ -251,6 +249,7 @@ export interface TgtbConfig {
   use_test_mode?: boolean;
   /**
    * Time in seconds after which the hash will be considered expired
+   * When enabled, future auth_date values are also rejected
    * If 0, null, or undefined, expiration check is disabled
    * @default null (disabled)
    */

@@ -91,6 +91,14 @@ describe("polling", () => {
     );
   });
 
+  it("propagate a network failure while deleting the webhook", async () => {
+    const failure = new Error("webhook deletion failed");
+    client = tgtb(BOT_TOKEN, {
+      fetch_fn: async () => { throw failure; },
+    });
+    await assert.rejects(client.polling.updates().next(), failure);
+  });
+
   it("yield updates and advance the offset across polls", async () => {
     let getUpdatesCalls = 0;
     client = tgtb(BOT_TOKEN, {
@@ -241,6 +249,245 @@ describe("polling", () => {
     }
   });
 
+  it("abort an in-flight long poll on stop without retrying", async () => {
+    let calls = 0;
+    let started!: () => void;
+    const polling = new Promise<void>((resolve) => { started = resolve; });
+    client = tgtb(BOT_TOKEN, {
+      fetch_fn: async (_input, init) => {
+        calls++;
+        started();
+        return await new Promise<Response>((_resolve, reject) => {
+          init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
+        });
+      },
+    });
+
+    const next = client.polling.updates({ delete_webhook: false }).next();
+    await polling;
+    client.polling.stop();
+    assert.equal((await next).done, true);
+    assert.equal(calls, 1);
+  });
+
+  for (const deleteWebhook of [true, false]) {
+    it(`stop while ${deleteWebhook ? "webhook deletion" : "polling"} ignores abort`, async () => {
+      let release!: (response: Response) => void;
+      let calls = 0;
+      client = tgtb(BOT_TOKEN, {
+        fetch_fn: async () => {
+          calls++;
+          return await new Promise<Response>((resolve) => { release = resolve; });
+        },
+      });
+      const next = client.polling.updates({ delete_webhook: deleteWebhook }).next();
+      client.polling.stop();
+      assert.equal((await next).done, true);
+      release(deleteWebhook ? okTrue() : okUpdates([update(1)]));
+      await flush();
+      assert.equal(calls, 1);
+    });
+  }
+
+  for (const deleteWebhook of [true, false]) {
+    it(`stop as ${deleteWebhook ? "webhook deletion" : "polling"} finishes`, async () => {
+      let calls = 0;
+      client = tgtb(BOT_TOKEN, {
+        fetch_fn: async (_input, init) => {
+          calls++;
+          const signal = init!.signal!;
+          const remove = signal.removeEventListener.bind(signal);
+          // stop between the request settling and the polling loop resuming
+          signal.removeEventListener = (...args) => {
+            remove(...args);
+            queueMicrotask(() => client.polling.stop());
+          };
+          return deleteWebhook ? okTrue() : okUpdates([update(1)]);
+        },
+      });
+      assert.equal((await client.polling.updates({ delete_webhook: deleteWebhook }).next()).done, true);
+      assert.equal(calls, 1);
+    });
+  }
+
+  it("stop while a custom response body ignores cancellation", async () => {
+    let started!: () => void;
+    let release!: (value: unknown) => void;
+    const reading = new Promise<void>((resolve) => { started = resolve; });
+    client = tgtb(BOT_TOKEN, {
+      fetch_fn: async () => {
+        const response = new Response();
+        response.json = () => {
+          started();
+          return new Promise((resolve) => { release = resolve; });
+        };
+        return response;
+      },
+    });
+    const next = client.polling.updates({ delete_webhook: false }).next();
+    await reading;
+    client.polling.stop();
+    assert.equal((await next).done, true);
+    release({ ok: true, result: [update(1)] });
+    await flush();
+  });
+
+  it("stop while reading a response body that honors cancellation", async () => {
+    let started!: () => void;
+    const reading = new Promise<void>((resolve) => { started = resolve; });
+    let calls = 0;
+    client = tgtb(BOT_TOKEN, {
+      fetch_fn: async (_input, init) => {
+        calls++;
+        const response = new Response();
+        response.json = () => new Promise((_resolve, reject) => {
+          init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
+          started();
+        });
+        return response;
+      },
+    });
+    const next = client.polling.updates({ delete_webhook: false }).next();
+    await reading;
+    client.polling.stop();
+    assert.equal((await next).done, true);
+    await flush();
+    assert.equal(calls, 1);
+  });
+
+  it("ignore a late rejection from a stopped custom fetch", async () => {
+    let reject!: (error: Error) => void;
+    client = tgtb(BOT_TOKEN, {
+      fetch_fn: async () => await new Promise<Response>((_resolve, fail) => { reject = fail; }),
+    });
+    const next = client.polling.updates({ delete_webhook: false }).next();
+    client.polling.stop();
+    assert.equal((await next).done, true);
+    reject(new Error("late failure"));
+    await flush();
+  });
+
+  it("start a new loop while the old fetch ignores cancellation", async () => {
+    let release!: (response: Response) => void;
+    let calls = 0;
+    client = tgtb(BOT_TOKEN, {
+      fetch_fn: async () => {
+        if (++calls === 1) return await new Promise<Response>((resolve) => { release = resolve; });
+        return okUpdates([update(2)]);
+      },
+    });
+    const first = client.polling.updates({ delete_webhook: false }).next();
+    const second = client.polling.updates({ delete_webhook: false });
+    const secondUpdate = second.next();
+    assert.equal((await first).done, true);
+    assert.equal((await secondUpdate).value!.update_id, 2);
+    release(Response.json({ ok: false, error_code: 500, description: "server error" }));
+    await flush();
+    assert.equal(calls, 2);
+    await second.return();
+  });
+
+  it("stop if fetch cancels synchronously before returning", async () => {
+    client = tgtb(BOT_TOKEN, {
+      fetch_fn: async () => {
+        client.polling.stop();
+        throw new Error("stopped");
+      },
+    });
+    assert.equal((await client.polling.updates({ delete_webhook: false }).next()).done, true);
+    await flush();
+  });
+
+  it("propagate an error thrown into a stopped iterator", async () => {
+    client = tgtb(BOT_TOKEN, {
+      fetch_fn: async () => okUpdates([update(1)]),
+    });
+    const iterator = client.polling.updates({ delete_webhook: false });
+    await iterator.next();
+    client.polling.stop();
+    const error = new Error("handler failed");
+    await assert.rejects(iterator.throw(error), error);
+  });
+
+  it("abort a pending webhook deletion on stop", async () => {
+    let started!: () => void;
+    const deleting = new Promise<void>((resolve) => { started = resolve; });
+    client = tgtb(BOT_TOKEN, {
+      fetch_fn: async (_input, init) => {
+        started();
+        return await new Promise<Response>((_resolve, reject) => {
+          init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
+        });
+      },
+    });
+    const next = client.polling.updates().next();
+    await deleting;
+    client.polling.stop();
+    assert.equal((await next).done, true);
+  });
+
+  it("interrupt a request-level rate limit delay on stop", async () => {
+    mock.timers.enable({ apis: ["setTimeout"], now: 0 });
+    try {
+      let calls = 0;
+      client = tgtb(BOT_TOKEN, {
+        fetch_fn: async () => {
+          calls++;
+          return Response.json({ ok: false, error_code: 429, description: "rate limited", parameters: { retry_after: 30 } });
+        },
+      });
+      const next = client.polling.updates({ delete_webhook: false }).next();
+      await flush();
+      client.polling.stop();
+      assert.equal((await next).done, true);
+      assert.equal(calls, 1);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("abort an older long poll when a new loop starts", async () => {
+    let started!: () => void;
+    const polling = new Promise<void>((resolve) => { started = resolve; });
+    let calls = 0;
+    client = tgtb(BOT_TOKEN, {
+      fetch_fn: async (_input, init) => {
+        if (++calls > 1) return okUpdates([update(2)]);
+        started();
+        return await new Promise<Response>((_resolve, reject) => {
+          init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
+        });
+      },
+    });
+    const first = client.polling.updates({ delete_webhook: false }).next();
+    await polling;
+    const second = client.polling.updates({ delete_webhook: false });
+    assert.equal((await second.next()).value!.update_id, 2);
+    assert.equal((await first).done, true);
+    await second.return();
+  });
+
+  it("interrupt a polling retry delay on stop", async () => {
+    mock.timers.enable({ apis: ["setTimeout"], now: 0 });
+    try {
+      let calls = 0;
+      client = tgtb(BOT_TOKEN, {
+        max_retries: 0,
+        fetch_fn: async () => {
+          calls++;
+          throw new TypeError("fetch failed");
+        },
+      });
+      const next = client.polling.updates({ delete_webhook: false }).next();
+      await flush();
+      client.polling.stop();
+      assert.equal((await next).done, true);
+      assert.equal(calls, 1);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
   it("deliver the in-flight batch and not fetch again after stop", async () => {
     let getUpdatesCalls = 0;
     client = tgtb(BOT_TOKEN, {
@@ -260,9 +507,7 @@ describe("polling", () => {
 
     assert.deepStrictEqual(received, [1]);
     const polls = recordCalls.filter((c) => !isDelete(c.url));
-    // the second call only confirms the handled update
-    assert.equal(polls.length, 2);
-    assert.deepStrictEqual(polls[1].body, { offset: 2, limit: 1, timeout: 0 });
+    assert.equal(polls.length, 1);
   });
 
   it("keep polling through a network error", async () => {
@@ -306,7 +551,7 @@ describe("polling", () => {
     );
   });
 
-  it("stop mid-batch and confirm only the handled updates", async () => {
+  it("stop mid-batch without confirming unrequested updates", async () => {
     client = tgtb(BOT_TOKEN, {
       fetch_fn: recordingFetch(({ url }) =>
         isDelete(url) ? okTrue() : okUpdates([update(1), update(2), update(3)])
@@ -321,10 +566,11 @@ describe("polling", () => {
 
     assert.deepStrictEqual(received, [1]);
     const polls = recordCalls.filter((c) => !isDelete(c.url));
-    assert.deepStrictEqual(polls.at(-1)!.body, { offset: 2, limit: 1, timeout: 0 });
+    assert.equal(polls.length, 1);
+    assert.deepStrictEqual(polls[0].body, { timeout: 50 });
   });
 
-  it("confirm handled updates on break", async () => {
+  it("leave the batch unconfirmed on break", async () => {
     client = tgtb(BOT_TOKEN, {
       fetch_fn: recordingFetch(({ url }) =>
         isDelete(url) ? okTrue() : okUpdates([update(1), update(2), update(3)])
@@ -336,8 +582,27 @@ describe("polling", () => {
     }
 
     const polls = recordCalls.filter((c) => !isDelete(c.url));
-    // update 2 was being handled at break, so it is not confirmed
-    assert.deepStrictEqual(polls.at(-1)!.body, { offset: 2, limit: 1, timeout: 0 });
+    assert.equal(polls.length, 1);
+    assert.deepStrictEqual(polls[0].body, { timeout: 50 });
+  });
+
+  it("redeliver handled updates that were not confirmed before break", async () => {
+    let pending = [update(1), update(2)];
+    client = tgtb(BOT_TOKEN, {
+      fetch_fn: async (_input, init) => {
+        const { offset } = JSON.parse(init!.body as string);
+        if (offset !== undefined) pending = pending.filter((item) => item.update_id >= offset);
+        return okUpdates(pending);
+      },
+    });
+    const first = client.polling.updates({ delete_webhook: false });
+    assert.equal((await first.next()).value!.update_id, 1);
+    assert.equal((await first.next()).value!.update_id, 2);
+    await first.return();
+
+    const second = client.polling.updates({ delete_webhook: false });
+    assert.equal((await second.next()).value!.update_id, 1);
+    await second.return();
   });
 
   it("stop the previous loop when a new one starts", async () => {

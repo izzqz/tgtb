@@ -52,11 +52,6 @@ export default function buildPollingTools(
       let confirmed: number | undefined;
       let backoff = backoff_min_ms;
 
-      const failed = async () => {
-        await sleep(backoff);
-        backoff = Math.min(backoff * 2, backoff_max_ms);
-      };
-
       try {
         while (running()) {
           let res;
@@ -68,7 +63,8 @@ export default function buildPollingTools(
               allowed_updates,
             });
           } catch {
-            await failed(); // network outage, keep polling
+            await sleep(backoff);
+            backoff = Math.min(backoff * 2, backoff_max_ms);
             continue;
           }
 
@@ -79,7 +75,8 @@ export default function buildPollingTools(
                 `tgtb polling: getUpdates failed: ${res.description}`,
               );
             }
-            await failed();
+            await sleep(backoff);
+            backoff = Math.min(backoff * 2, backoff_max_ms);
             continue;
           }
           backoff = backoff_min_ms;

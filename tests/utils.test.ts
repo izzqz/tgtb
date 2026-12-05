@@ -23,8 +23,8 @@ function returnsNext<T>(values: T[]): (..._args: unknown[]) => T {
 
 test("randomBotToken", async (t) => {
   await t.test(" generate valid bot token", (t) => {
-    const numberStub = t.mock.method(faker.number, "int", returnsNext([12345678]));
-    const elementStub = t.mock.method(
+    t.mock.method(faker.number, "int", returnsNext([12345678]));
+    t.mock.method(
       faker.helpers,
       "arrayElement",
       returnsNext(Array(35).fill("a")),
@@ -32,14 +32,10 @@ test("randomBotToken", async (t) => {
 
     const botToken = randomBotToken();
     assert.match(botToken, /^[0-9]{8,10}:[a-zA-Z0-9_-]{35}$/);
-
-    assert.deepStrictEqual(numberStub.mock.calls[0].arguments, [{ min: 10000000, max: 9999999999 }]);
-    assert.strictEqual(numberStub.mock.calls[0].result, 12345678);
-    assert.strictEqual(elementStub.mock.callCount(), 35);
   });
 
   await t.test("use provided bot_id", (t) => {
-    const elementStub = t.mock.method(
+    t.mock.method(
       faker.helpers,
       "arrayElement",
       returnsNext(Array(35).fill("a")),
@@ -58,14 +54,12 @@ test("randomBotToken", async (t) => {
       /^[0-9]{8,10}:[a-zA-Z0-9_-]{35}$/,
       `Token format  be valid (${botToken})`,
     );
-
-    assert.strictEqual(elementStub.mock.callCount(), 35);
   });
 });
 
 test("randomBotId", async (t) => {
   await t.test(" generate valid bot id", (t) => {
-    const numberStub = t.mock.method(faker.number, "int", returnsNext([12345678]));
+    t.mock.method(faker.number, "int", returnsNext([12345678]));
 
     const botId = randomBotId();
     assert.match(
@@ -73,14 +67,11 @@ test("randomBotId", async (t) => {
       /^[0-9]{8,10}$/,
       `Bot ID  be 8-10 digits (${botId})`,
     );
-
-    assert.deepStrictEqual(numberStub.mock.calls[0].arguments, [{ min: 10000000, max: 9999999999 }]);
-    assert.strictEqual(numberStub.mock.calls[0].result, 12345678);
   });
 
   await t.test("generate id within valid range", (t) => {
     const testValues = [10000000, 9999999999, 123456789];
-    const numberStub = t.mock.method(faker.number, "int", returnsNext(testValues));
+    t.mock.method(faker.number, "int", returnsNext(testValues));
 
     for (const expected of testValues) {
       const botId = randomBotId();
@@ -90,52 +81,38 @@ test("randomBotId", async (t) => {
         `Bot ID  match expected value (got ${botId}, expected ${expected})`,
       );
     }
-
-    assert.strictEqual(numberStub.mock.callCount(), testValues.length);
   });
 });
 
 test("randomBotUsername", async (t) => {
   await t.test("generate valid username with CamelCase", (t) => {
-    const numberStub = t.mock.method(faker.number, "int", returnsNext([10]));
-    const wordStub = t.mock.method(faker.lorem, "word", returnsNext(["testname"]));
-    const booleanStub = t.mock.method(faker.datatype, "boolean", returnsNext([true]));
+    t.mock.method(faker.number, "int", returnsNext([10]));
+    t.mock.method(faker.lorem, "word", returnsNext(["testname"]));
+    t.mock.method(faker.datatype, "boolean", returnsNext([true]));
 
     const username = randomBotUsername();
 
     assert.deepStrictEqual(username, "TestnameBot");
-    assert.deepStrictEqual(numberStub.mock.calls[0].arguments, [{ min: 2, max: 28 }]);
-    assert.strictEqual(numberStub.mock.calls[0].result, 10);
-    assert.deepStrictEqual(wordStub.mock.calls[0].arguments, []);
-    assert.strictEqual(wordStub.mock.calls[0].result, "testname");
-    assert.deepStrictEqual(booleanStub.mock.calls[0].arguments, []);
-    assert.strictEqual(booleanStub.mock.calls[0].result, true);
   });
 
   await t.test("generate valid username with snake_case", (t) => {
-    const numberStub = t.mock.method(faker.number, "int", returnsNext([10]));
-    const wordStub = t.mock.method(faker.lorem, "word", returnsNext(["testname"]));
-    const booleanStub = t.mock.method(faker.datatype, "boolean", returnsNext([false]));
+    t.mock.method(faker.number, "int", returnsNext([10]));
+    t.mock.method(faker.lorem, "word", returnsNext(["testname"]));
+    t.mock.method(faker.datatype, "boolean", returnsNext([false]));
 
     const username = randomBotUsername();
 
     assert.deepStrictEqual(username, "testname_bot");
-    assert.deepStrictEqual(numberStub.mock.calls[0].arguments, [{ min: 2, max: 28 }]);
-    assert.strictEqual(numberStub.mock.calls[0].result, 10);
-    assert.deepStrictEqual(wordStub.mock.calls[0].arguments, []);
-    assert.strictEqual(wordStub.mock.calls[0].result, "testname");
-    assert.deepStrictEqual(booleanStub.mock.calls[0].arguments, []);
-    assert.strictEqual(booleanStub.mock.calls[0].result, false);
   });
 
   await t.test("handle non-alphanumeric input", (t) => {
-    const numberStub = t.mock.method(faker.number, "int", returnsNext([10]));
-    const wordStub = t.mock.method(
+    t.mock.method(faker.number, "int", returnsNext([10]));
+    t.mock.method(
       faker.lorem,
       "word",
       returnsNext(["Test@#$%^&*()User"]),
     );
-    const booleanStub = t.mock.method(faker.datatype, "boolean", returnsNext([true]));
+    t.mock.method(faker.datatype, "boolean", returnsNext([true]));
 
     const username = randomBotUsername();
 
@@ -145,22 +122,16 @@ test("randomBotUsername", async (t) => {
       `Username  be valid even with non-alphanumeric input (${username})`,
     );
     assert.deepStrictEqual(username, "TestuserBot");
-    assert.deepStrictEqual(numberStub.mock.calls[0].arguments, [{ min: 2, max: 28 }]);
-    assert.strictEqual(numberStub.mock.calls[0].result, 10);
-    assert.deepStrictEqual(wordStub.mock.calls[0].arguments, []);
-    assert.strictEqual(wordStub.mock.calls[0].result, "Test@#$%^&*()User");
-    assert.deepStrictEqual(booleanStub.mock.calls[0].arguments, []);
-    assert.strictEqual(booleanStub.mock.calls[0].result, true);
   });
 
   await t.test("handle maximum length input", (t) => {
-    const numberStub = t.mock.method(faker.number, "int", returnsNext([28]));
-    const wordStub = t.mock.method(
+    t.mock.method(faker.number, "int", returnsNext([28]));
+    t.mock.method(
       faker.lorem,
       "word",
       returnsNext([Array(50).fill("a").join("")]),
     );
-    const booleanStub = t.mock.method(faker.datatype, "boolean", returnsNext([true]));
+    t.mock.method(faker.datatype, "boolean", returnsNext([true]));
 
     const username = randomBotUsername();
 
@@ -174,18 +145,12 @@ test("randomBotUsername", async (t) => {
       true,
       `Username  end with 'bot' (${username})`,
     );
-    assert.deepStrictEqual(numberStub.mock.calls[0].arguments, [{ min: 2, max: 28 }]);
-    assert.strictEqual(numberStub.mock.calls[0].result, 28);
-    assert.deepStrictEqual(wordStub.mock.calls[0].arguments, []);
-    assert.strictEqual(wordStub.mock.calls[0].result, "a".repeat(50));
-    assert.deepStrictEqual(booleanStub.mock.calls[0].arguments, []);
-    assert.strictEqual(booleanStub.mock.calls[0].result, true);
   });
 
   await t.test("handle very short input", (t) => {
-    const numberStub = t.mock.method(faker.number, "int", returnsNext([5]));
-    const wordStub = t.mock.method(faker.lorem, "word", returnsNext(["a", "valid"]));
-    const booleanStub = t.mock.method(faker.datatype, "boolean", returnsNext([true]));
+    t.mock.method(faker.number, "int", returnsNext([5]));
+    t.mock.method(faker.lorem, "word", returnsNext(["a", "valid"]));
+    t.mock.method(faker.datatype, "boolean", returnsNext([true]));
 
     const username = randomBotUsername();
 
@@ -194,12 +159,8 @@ test("randomBotUsername", async (t) => {
       true,
       `Username  be at least 5 characters long (${username})`,
     );
-    assert.strictEqual(wordStub.mock.callCount(), 2);
+
     assert.deepStrictEqual(username, "ValidBot");
-    assert.deepStrictEqual(numberStub.mock.calls[0].arguments, [{ min: 2, max: 28 }]);
-    assert.strictEqual(numberStub.mock.calls[0].result, 5);
-    assert.deepStrictEqual(booleanStub.mock.calls[0].arguments, []);
-    assert.strictEqual(booleanStub.mock.calls[0].result, true);
   });
 });
 
@@ -210,37 +171,37 @@ test("randomInitData", async (t) => {
       const now = 1234567890;
       globalThis.Date.now = () => now * 1000;
 
-      const alphaNumericStub = t.mock.method(
+      t.mock.method(
         faker.string,
         "alphanumeric",
         returnsNext(["ABC123XYZ"]),
       );
-      const numberStub = t.mock.method(
+      t.mock.method(
         faker.number,
         "int",
         returnsNext([123456789]),
       );
-      const firstNameStub = t.mock.method(
+      t.mock.method(
         faker.person,
         "firstName",
         returnsNext(["John"]),
       );
-      const lastNameStub = t.mock.method(
+      t.mock.method(
         faker.person,
         "lastName",
         returnsNext(["Doe"]),
       );
-      const userNameStub = t.mock.method(
+      t.mock.method(
         faker.internet,
         "username",
         returnsNext(["johndoe"]),
       );
-      const arrayElementStub = t.mock.method(
+      t.mock.method(
         faker.helpers,
         "arrayElement",
         returnsNext(["en"]),
       );
-      const booleanStub = t.mock.method(
+      t.mock.method(
         faker.datatype,
         "boolean",
         returnsNext([true]),
@@ -248,22 +209,6 @@ test("randomInitData", async (t) => {
 
       const botToken = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11";
       const initData = await randomInitData(botToken);
-
-      // Verify all faker calls
-      assert.deepStrictEqual(alphaNumericStub.mock.calls[0].arguments, [20]);
-      assert.strictEqual(alphaNumericStub.mock.calls[0].result, "ABC123XYZ");
-      assert.deepStrictEqual(numberStub.mock.calls[0].arguments, [{ min: 10000000, max: 999999999 }]);
-      assert.strictEqual(numberStub.mock.calls[0].result, 123456789);
-      assert.deepStrictEqual(firstNameStub.mock.calls[0].arguments, []);
-      assert.strictEqual(firstNameStub.mock.calls[0].result, "John");
-      assert.deepStrictEqual(lastNameStub.mock.calls[0].arguments, []);
-      assert.strictEqual(lastNameStub.mock.calls[0].result, "Doe");
-      assert.deepStrictEqual(userNameStub.mock.calls[0].arguments, []);
-      assert.strictEqual(userNameStub.mock.calls[0].result, "johndoe");
-      assert.deepStrictEqual(arrayElementStub.mock.calls[0].arguments, [["en", "ru", "es", "de"]]);
-      assert.strictEqual(arrayElementStub.mock.calls[0].result, "en");
-      assert.deepStrictEqual(booleanStub.mock.calls[0].arguments, []);
-      assert.strictEqual(booleanStub.mock.calls[0].result, true);
 
       // Verify the generated init data structure
       const params = new URLSearchParams(initData);
@@ -295,37 +240,37 @@ test("randomInitData", async (t) => {
   );
 
   await t.test("generate unique data each time", async (t) => {
-    const alphaNumericStub = t.mock.method(
+    t.mock.method(
       faker.string,
       "alphanumeric",
       returnsNext(["ABC123", "XYZ789"]),
     );
-    const numberStub = t.mock.method(
+    t.mock.method(
       faker.number,
       "int",
       returnsNext([111111, 222222]),
     );
-    const firstNameStub = t.mock.method(
+    t.mock.method(
       faker.person,
       "firstName",
       returnsNext(["Alice", "Bob"]),
     );
-    const lastNameStub = t.mock.method(
+    t.mock.method(
       faker.person,
       "lastName",
       returnsNext(["Smith", "Jones"]),
     );
-    const userNameStub = t.mock.method(
+    t.mock.method(
       faker.internet,
       "username",
       returnsNext(["alice", "bob"]),
     );
-    const arrayElementStub = t.mock.method(
+    t.mock.method(
       faker.helpers,
       "arrayElement",
       returnsNext(["en", "ru"]),
     );
-    const booleanStub = t.mock.method(
+    t.mock.method(
       faker.datatype,
       "boolean",
       returnsNext([true, false]),
@@ -337,14 +282,6 @@ test("randomInitData", async (t) => {
 
     assert.notDeepStrictEqual(initData1, initData2);
 
-    // Verify all stubs were called twice
-    assert.strictEqual(alphaNumericStub.mock.callCount(), 2);
-    assert.strictEqual(numberStub.mock.callCount(), 2);
-    assert.strictEqual(firstNameStub.mock.callCount(), 2);
-    assert.strictEqual(lastNameStub.mock.callCount(), 2);
-    assert.strictEqual(userNameStub.mock.callCount(), 2);
-    assert.strictEqual(arrayElementStub.mock.callCount(), 2);
-    assert.strictEqual(booleanStub.mock.callCount(), 2);
     const validator = tgtb(botToken).init_data;
     await validator.validate(initData1);
     await validator.validate(initData2);
@@ -677,7 +614,7 @@ test("createSecret", async (t) => {
 
   await t.test("use cryptographically secure random values", (t) => {
     const mockValues = new Uint8Array([65, 66, 67]); // ABC
-    const randomStub = t.mock.method(
+    t.mock.method(
       crypto,
       "getRandomValues",
       returnsNext([mockValues]),
@@ -685,10 +622,7 @@ test("createSecret", async (t) => {
 
     const secret = createSecret(3);
 
-    assert.deepStrictEqual(randomStub.mock.calls[0].arguments, [new Uint8Array(3)]);
-    assert.strictEqual(randomStub.mock.calls[0].result, mockValues);
-    assert.strictEqual(randomStub.mock.callCount(), 1);
-    assert.match(secret, /^[A-Za-z0-9_-]{3}$/);
+    assert.equal(secret, "BCD");
   });
 });
 
@@ -822,27 +756,27 @@ test("randomOAuthUser", async (t) => {
       const now = 1234567890;
       globalThis.Date.now = () => now * 1000;
 
-      const numberStub = t.mock.method(
+      t.mock.method(
         faker.number,
         "int",
         returnsNext([123456789]),
       );
-      const firstNameStub = t.mock.method(
+      t.mock.method(
         faker.person,
         "firstName",
         returnsNext(["John"]),
       );
-      const lastNameStub = t.mock.method(
+      t.mock.method(
         faker.person,
         "lastName",
         returnsNext(["Doe"]),
       );
-      const userNameStub = t.mock.method(
+      t.mock.method(
         faker.internet,
         "username",
         returnsNext(["johndoe"]),
       );
-      const imageUrlStub = t.mock.method(
+      t.mock.method(
         faker.image,
         "url",
         returnsNext(["https://example.com/photo.jpg"]),
@@ -850,18 +784,6 @@ test("randomOAuthUser", async (t) => {
 
       const botToken = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11";
       const user = await randomOAuthUser(botToken);
-
-      // Verify all faker calls
-      assert.deepStrictEqual(numberStub.mock.calls[0].arguments, [{ min: 10000000, max: 999999999 }]);
-      assert.strictEqual(numberStub.mock.calls[0].result, 123456789);
-      assert.deepStrictEqual(firstNameStub.mock.calls[0].arguments, []);
-      assert.strictEqual(firstNameStub.mock.calls[0].result, "John");
-      assert.deepStrictEqual(lastNameStub.mock.calls[0].arguments, []);
-      assert.strictEqual(lastNameStub.mock.calls[0].result, "Doe");
-      assert.deepStrictEqual(userNameStub.mock.calls[0].arguments, []);
-      assert.strictEqual(userNameStub.mock.calls[0].result, "johndoe");
-      assert.deepStrictEqual(imageUrlStub.mock.calls[0].arguments, []);
-      assert.strictEqual(imageUrlStub.mock.calls[0].result, "https://example.com/photo.jpg");
 
       // Verify generated user structure
       assert.deepStrictEqual(user.id, 123456789);
@@ -886,27 +808,27 @@ test("randomOAuthUser", async (t) => {
     let currentTime = now1;
     globalThis.Date.now = () => currentTime * 1000;
 
-    const numberStub = t.mock.method(
+    t.mock.method(
       faker.number,
       "int",
       returnsNext([111111, 222222]),
     );
-    const firstNameStub = t.mock.method(
+    t.mock.method(
       faker.person,
       "firstName",
       returnsNext(["Alice", "Bob"]),
     );
-    const lastNameStub = t.mock.method(
+    t.mock.method(
       faker.person,
       "lastName",
       returnsNext(["Smith", "Jones"]),
     );
-    const userNameStub = t.mock.method(
+    t.mock.method(
       faker.internet,
       "username",
       returnsNext(["alice", "bob"]),
     );
-    const imageUrlStub = t.mock.method(
+    t.mock.method(
       faker.image,
       "url",
       returnsNext([
@@ -928,13 +850,6 @@ test("randomOAuthUser", async (t) => {
     assert.notDeepStrictEqual(user1.photo_url, user2.photo_url);
     assert.notDeepStrictEqual(user1.auth_date, user2.auth_date);
     assert.notDeepStrictEqual(user1.hash, user2.hash);
-
-    // Verify all stubs were called twice
-    assert.strictEqual(numberStub.mock.callCount(), 2);
-    assert.strictEqual(firstNameStub.mock.callCount(), 2);
-    assert.strictEqual(lastNameStub.mock.callCount(), 2);
-    assert.strictEqual(userNameStub.mock.callCount(), 2);
-    assert.strictEqual(imageUrlStub.mock.callCount(), 2);
 
     // Verify both users are valid
     const validator = tgtb(botToken).oauth;

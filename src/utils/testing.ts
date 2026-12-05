@@ -1,32 +1,5 @@
 /**
- * Utility functions for testing
- *
- * @example Get random init data string
- * ```ts
- * import { randomInitData } from "@izzqz/tgtb/utils";
- *
- * const bot_token = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11";
- *
- * const initData = await randomInitData(bot_token);
- * initData: "user=%7B%22id%22%3A1234567890%2C%22first_name%22%3A%22John%22%2C%22last_name%22%3A%22Doe%22%2C%22username%22%3A%22johndoe%22%7D&query_id=1234567890&auth_date=1234567890&hash=1234567890"
- *
- * // this init data is valid and could be verified
- * import tgtb from "@izzqz/tgtb";
- *
- * tgtb(bot_token).init_data.validate(initData); // true
- * ```
- *
- * @example Get random bot token
- * ```ts
- * import { randomBotToken } from "@izzqz/tgtb/utils";
- *
- * const botToken = randomBotToken();
- * botToken: "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
- * ```
- *
- * Functions of this module require `@faker-js/faker` to be installed, it is an
- * optional dependency. Every other part of the library works without it.
- *
+ * Test utilities require the optional @faker-js/faker dependency.
  * @module
  */
 

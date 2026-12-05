@@ -7,20 +7,6 @@ import type {
   TgtbConfig,
 } from "../types/interface.ts";
 
-/**
- * Build the URL for a Telegram API method
- *
- * @ignore
- * @internal
- */
-function createMethodUrl(
-  bot_token: string,
-  { base_url, use_test_mode }: Required<TgtbConfig>,
-  method: string,
-): string {
-  return `${base_url}${bot_token}${use_test_mode ? "/test/" : "/"}${method}`;
-}
-
 const INITIAL_DELAY_MS = 100;
 const MAX_DELAY_MS = 10_000;
 /** Longer 429 waits are returned to the caller instead of blocking the call */
@@ -52,7 +38,7 @@ export function buildCallMethod(
     method: M,
     params?: Opts<F>[M],
   ): Promise<ApiResponse<ReturnType<ApiMethods<F>[M]>>> => {
-    const url = createMethodUrl(bot_token, config, method);
+    const url = `${config.base_url}${bot_token}${config.use_test_mode ? "/test/" : "/"}${method}`;
     const entries = Object.entries(params ?? {}).filter(([, value]) => value != null);
     const attachments: Array<[string, Blob]> = [];
     const fields: Array<[string, string | Blob]> = [];
@@ -180,7 +166,7 @@ export default function buildAPICaller<F>(
         callMethod(method as BotMethodKeys<F>, params);
 
       return Object.defineProperty(methodFn, "url", {
-        get: () => createMethodUrl(bot_token, config, method),
+        get: () => `${config.base_url}${bot_token}${config.use_test_mode ? "/test/" : "/"}${method}`,
       });
     },
   }) as TelegramAPI<F>;

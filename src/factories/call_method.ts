@@ -21,21 +21,6 @@ function createMethodUrl(
   return `${base_url}${bot_token}${use_test_mode ? "/test/" : "/"}${method}`;
 }
 
-/**
- * Build a JSON request body, dropping null/undefined params so Telegram
- * does not reject them
- *
- * @ignore
- * @internal
- */
-function buildRequestBody(params?: object): string {
-  return JSON.stringify(
-    Object.fromEntries(
-      Object.entries(params ?? {}).filter(([, value]) => value != null),
-    ),
-  );
-}
-
 const INITIAL_DELAY_MS = 100;
 const MAX_DELAY_MS = 10_000;
 /** Longer 429 waits are returned to the caller instead of blocking the call */
@@ -47,18 +32,6 @@ const MAX_RETRY_AFTER_S = 60;
  */
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * Methods that are safe to resend when the outcome of a request is unknown
- * (network error, 5xx, unreadable response): the request may have been
- * executed, and resending `sendMessage` would post a duplicate
- *
- * @ignore
- * @internal
- */
-export function isReadOnlyMethod(method: string): boolean {
-  return /^get/i.test(method);
 }
 
 /**
@@ -80,9 +53,40 @@ export function buildCallMethod(
     params?: Opts<F>[M],
   ): Promise<ApiResponse<ReturnType<ApiMethods<F>[M]>>> => {
     const url = createMethodUrl(bot_token, config, method);
-    const body = buildRequestBody(params as object | undefined);
+    const entries = Object.entries(params ?? {}).filter(([, value]) => value != null);
+    const attachments: Array<[string, Blob]> = [];
+    const fields: Array<[string, string | Blob]> = [];
+    let hasFiles = false;
+
+    for (const [key, value] of entries) {
+      if (value instanceof Blob) {
+        hasFiles = true;
+        fields.push([key, value]);
+      } else if (typeof value === "object") {
+        const json = JSON.stringify(value, (_key, item: unknown) => {
+          if (!(item instanceof Blob)) return item;
+          hasFiles = true;
+          const name = `tgtb_${crypto.randomUUID().replaceAll("-", "")}`;
+          attachments.push([name, item]);
+          return `attach://${name}`;
+        });
+        fields.push([key, json]);
+      } else {
+        fields.push([key, String(value)]);
+      }
+    }
+
+    let body: string | FormData;
+    let headers: Record<string, string> | undefined;
+    if (hasFiles) {
+      body = new FormData();
+      for (const [key, value] of [...fields, ...attachments]) body.append(key, value);
+    } else {
+      body = JSON.stringify(Object.fromEntries(entries));
+      headers = { "Content-Type": "application/json" };
+    }
     // 429 means the request was not executed, so it is retried for any method
-    const max_unknown_retries = isReadOnlyMethod(method) ? max_retries : 0;
+    const max_unknown_retries = /^get/i.test(method) ? max_retries : 0;
 
     let delay = INITIAL_DELAY_MS;
     const backoff = () => {
@@ -98,7 +102,7 @@ export function buildCallMethod(
       try {
         response = await fetch_fn(url, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body,
         });
       } catch (error) {

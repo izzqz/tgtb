@@ -59,7 +59,9 @@ export interface PollingTools {
    *
    * An update is confirmed only after the consumer requests the next one,
    * so a thrown handler error redelivers it on restart. When the loop ends
-   * (`stop()`, `break`, or a throw), handled updates are confirmed.
+   * (`stop()`, `break`, or a throw), previously acknowledged updates are
+   * confirmed. The current update is redelivered on `break` or a throw:
+   * async iteration cannot distinguish those cases.
    * Network errors and 5xx/409/429 responses are retried with backoff,
    * other 4xx errors (bad token, bad params) throw.
    * Starting a new `updates()` loop stops the previous one
@@ -140,6 +142,7 @@ export interface Client<F = unknown> {
   /**
    * Direct access to Telegram API methods
    *
+   * Upload files as Blob or File values, including within media arrays.
    * For every method see [Telegram Bot API](https://core.telegram.org/bots/api)
    *
    * @example Call method
@@ -259,6 +262,13 @@ export interface TgtbConfig {
    * @default null (disabled)
    */
   ed25519_public_key?: string | null;
+  /**
+   * `auto` verifies the HMAC when present and the signature when a key is
+   * configured. `signature` requires an Ed25519 signature and key and ignores
+   * the hash, for third parties that know the bot ID but not the bot token.
+   * @default "auto"
+   */
+  init_data_validation?: "auto" | "signature";
   /**
    * Number of times to retry a failed request, backing off exponentially
    *

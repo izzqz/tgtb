@@ -16,20 +16,6 @@ import { assertFresh, validationTools } from "./validator.ts";
 
 const ED25519_PUBLIC_KEY_BYTES = 32;
 
-function parseEd25519PublicKey(hex: string | null): Uint8Array<ArrayBuffer> | null {
-  if (!hex) return null;
-
-  const bytes = fromHex(hex);
-
-  if (bytes.length !== ED25519_PUBLIC_KEY_BYTES) {
-    throw new Error(
-      `ed25519_public_key must be ${ED25519_PUBLIC_KEY_BYTES} bytes, got ${bytes.length}`,
-    );
-  }
-
-  return bytes;
-}
-
 /**
  * @ignore
  * @internal
@@ -38,13 +24,21 @@ function parseEd25519PublicKey(hex: string | null): Uint8Array<ArrayBuffer> | nu
  */
 export default function buildInitDataTools(
   bot_token: string,
-  { hash_expiration, ed25519_public_key }: Required<TgtbConfig>,
+  { hash_expiration, ed25519_public_key, init_data_validation }: Required<TgtbConfig>,
 ) {
   const secret_key = importHMAC(WEB_APP_UINT8)
     .then((key) => signHMAC(key, encode(bot_token)))
     .then(importHMAC);
 
-  const public_key_bytes = parseEd25519PublicKey(ed25519_public_key);
+  const public_key_bytes = ed25519_public_key ? fromHex(ed25519_public_key) : null;
+  if (public_key_bytes && public_key_bytes.length !== ED25519_PUBLIC_KEY_BYTES) {
+    throw new Error(
+      `ed25519_public_key must be ${ED25519_PUBLIC_KEY_BYTES} bytes, got ${public_key_bytes.length}`,
+    );
+  }
+  if (init_data_validation === "signature" && !public_key_bytes) {
+    throw new Error("signature validation requires ed25519_public_key");
+  }
   // imported lazily: an eager rejection would be unhandled on runtimes without Ed25519
   let public_key: Promise<CryptoKey> | undefined;
 
@@ -60,6 +54,10 @@ export default function buildInitDataTools(
 
     if (!hash && !signature) {
       throw new Error("no hash or signature in init_data");
+    }
+
+    if (init_data_validation === "signature" && !signature) {
+      throw new Error("no signature in init_data");
     }
 
     // third-party validation, no bot token
@@ -79,7 +77,7 @@ export default function buildInitDataTools(
       if (!verified) throw new Error("signature mismatch");
     }
 
-    if (hash) {
+    if (hash && init_data_validation !== "signature") {
       const computed_hash = toHex(
         await signHMAC(
           await secret_key,
@@ -90,7 +88,7 @@ export default function buildInitDataTools(
       if (!timingSafeEqual(hash, computed_hash)) {
         throw new Error("hash mismatch");
       }
-    } else if (!public_key_bytes) {
+    } else if (!hash && !public_key_bytes) {
       throw new Error("no hash in init_data");
     }
 

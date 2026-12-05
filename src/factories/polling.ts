@@ -6,13 +6,6 @@ import type {
 import { buildCallMethod, sleep } from "./call_method.ts";
 
 /**
- * getUpdates errors that retrying cannot fix: bad token, bad base_url,
- * bad params. 409 is retried, another poller may be shutting down
- */
-const isFatalPollError = (code: number) =>
-  code >= 400 && code < 500 && code !== 409 && code !== 429;
-
-/**
  * @ignore
  * @internal
  * @param bot_token
@@ -42,8 +35,12 @@ export default function buildPollingTools(
         backoff_max_ms = 30_000,
       } = options;
 
+      const own = ++generation;
+      const running = () => own === generation;
+
       if (delete_webhook) {
         const res = await api("deleteWebhook", {});
+        if (!running()) return;
         if (!res.ok) {
           throw new Error(
             `tgtb polling: deleteWebhook failed: ${res.description}`,
@@ -51,8 +48,6 @@ export default function buildPollingTools(
         }
       }
 
-      const own = ++generation;
-      const running = () => own === generation;
       let offset: number | undefined;
       let confirmed: number | undefined;
       let backoff = backoff_min_ms;
@@ -78,7 +73,8 @@ export default function buildPollingTools(
           }
 
           if (!res.ok) {
-            if (isFatalPollError(res.error_code)) {
+            if (res.error_code >= 400 && res.error_code < 500 &&
+                res.error_code !== 409 && res.error_code !== 429) {
               throw new Error(
                 `tgtb polling: getUpdates failed: ${res.description}`,
               );
